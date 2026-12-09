@@ -1,0 +1,57 @@
+name: DPA 库存监控
+
+on:
+  schedule:
+    - cron: '17 9 * * *'
+      timezone: Asia/Shanghai
+  workflow_dispatch:
+    inputs:
+      test_bark:
+        description: '发送 Bark 测试推送（附本次库存）'
+        type: boolean
+        default: false
+
+concurrency:
+  group: dpa-stock-monitor
+  cancel-in-progress: false
+
+jobs:
+  check-stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: 恢复到货通知状态
+        id: restore-state
+        if: github.event_name == 'schedule'
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/dpa-stock-state.json
+          key: dpa-stock-state-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: dpa-stock-state-v1-
+
+      - name: 检查四个规格
+        id: stock
+        env:
+          BARK_TOKEN: ${{ secrets.BARK_TOKEN }}
+          TEST_BARK: ${{ inputs.test_bark }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == 'schedule' ]]; then
+            python3 check_stock.py --notify "$RUNNER_TEMP/dpa-stock-state.json"
+          elif [[ "$TEST_BARK" == 'true' ]]; then
+            python3 check_stock.py --test-bark
+          else
+            python3 check_stock.py
+          fi
+
+      - name: 保存到货通知状态
+        if: ${{ !cancelled() && steps.stock.outputs.save_state == 'true' }}
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/dpa-stock-state.json
+          key: ${{ steps.restore-state.outputs.cache-primary-key }}
